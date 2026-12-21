@@ -1,0 +1,8 @@
+{
+  "id": "SmartLiquidSort",
+  "title": "Smart Liquid Sort",
+  "version": "0.1.0",
+  "author": "Player",
+  "description": "Adds a Smart sort mode to the inventory screen that groups Water Containers by liquid type, volume (ascending), and container type.",
+  "tags": ["UI", "Inventory", "Quality of Life"]
+}
