@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ConsoleLib.Console;
 using HarmonyLib;
 using Qud.UI;
 using UnityEngine;
@@ -8,17 +9,14 @@ using XRL.UI.Framework;
 using XRL.World;
 using XRL.World.Parts;
 
+
 namespace SmartLiquidSort
 {
-    [HarmonyPatch(typeof(InventoryAndEquipmentStatusScreen))]
-    public static class InventorySortPatches
+    // пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ GameObject, пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, пїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ/пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+    public static class SmartItemComparer
     {
-        private const string PrefKey = "SmartLiquidSort_Mode";
-        private const InventoryAndEquipmentStatusScreen.SortMode SmartMode = (InventoryAndEquipmentStatusScreen.SortMode)2;
-
-        // Словарь обработчиков сортировки для конкретных категорий инвентаря
-        private static readonly Dictionary<string, Comparison<InventoryLineData>> CategoryComparers =
-            new Dictionary<string, Comparison<InventoryLineData>>(StringComparer.OrdinalIgnoreCase)
+        private static readonly Dictionary<string, Comparison<XRL.World.GameObject>> CategoryComparers =
+            new Dictionary<string, Comparison<XRL.World.GameObject>>(StringComparer.OrdinalIgnoreCase)
             {
                 { "Water Containers", CompareWaterContainers },
                 { "Armor", CompareArmorAndClothes },
@@ -28,7 +26,182 @@ namespace SmartLiquidSort
                 { "Missile Weapons", CompareMissileWeapons }
             };
 
-        // 1. Восстанавливаем сохраненный режим сортировки при открытии экрана инвентаря
+        public static bool HasCustomSort(string categoryName)
+        {
+            return !string.IsNullOrEmpty(categoryName) && CategoryComparers.ContainsKey(categoryName);
+        }
+
+        public static int CompareInCategory(string categoryName, XRL.World.GameObject goA, XRL.World.GameObject goB)
+        {
+            if (goA == goB) return 0;
+            if (goA == null) return 1;
+            if (goB == null) return -1;
+
+            Comparison<XRL.World.GameObject> comparer;
+            if (!string.IsNullOrEmpty(categoryName) && CategoryComparers.TryGetValue(categoryName, out comparer))
+            {
+                return comparer(goA, goB);
+            }
+
+            // пїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ
+            return string.Compare(goA.DisplayName, goB.DisplayName, StringComparison.Ordinal);
+        }
+
+        // ==================== 1. пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ (Water Containers) ====================
+
+        private static int CompareWaterContainers(XRL.World.GameObject goA, XRL.World.GameObject goB)
+        {
+            LiquidVolume lvA = goA.LiquidVolume;
+            LiquidVolume lvB = goB.LiquidVolume;
+
+            if (lvA == null && lvB == null)
+                return string.Compare(goA.DisplayName, goB.DisplayName, StringComparison.OrdinalIgnoreCase);
+            if (lvA == null) return 1;
+            if (lvB == null) return -1;
+
+            // пїЅпїЅпїЅ 1: пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ (0 = пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, 1 = пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, 2 = пїЅпїЅпїЅпїЅпїЅпїЅ)
+            int groupA = GetLiquidGroup(goA, lvA);
+            int groupB = GetLiquidGroup(goB, lvB);
+            if (groupA != groupB)
+                return groupA.CompareTo(groupB);
+
+            // пїЅпїЅпїЅ 2: пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+            if (groupA == 0)
+            {
+                string primaryA = GetPrimaryLiquidSortName(lvA);
+                string primaryB = GetPrimaryLiquidSortName(lvB);
+                int primaryCmp = string.Compare(primaryA, primaryB, StringComparison.OrdinalIgnoreCase);
+                if (primaryCmp != 0)
+                    return primaryCmp;
+
+                bool pureA = lvA.IsPure();
+                bool pureB = lvB.IsPure();
+                if (pureA != pureB)
+                    return pureB.CompareTo(pureA);
+
+                if (!pureA && !pureB)
+                {
+                    string fullA = lvA.GetLiquidName().Strip();
+                    string fullB = lvB.GetLiquidName().Strip();
+                    int fullCmp = string.Compare(fullA, fullB, StringComparison.OrdinalIgnoreCase);
+                    if (fullCmp != 0)
+                        return fullCmp;
+                }
+            }
+
+            // пїЅпїЅпїЅ 3: пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ (1 -> 32 -> 64)
+            int volCmp = lvA.Volume.CompareTo(lvB.Volume);
+            if (volCmp != 0)
+                return volCmp;
+
+            // пїЅпїЅпїЅ 4: пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+            string containerA = goA.BaseDisplayNameStripped ?? goA.Blueprint ?? "";
+            string containerB = goB.BaseDisplayNameStripped ?? goB.Blueprint ?? "";
+            int containerCmp = string.Compare(containerA, containerB, StringComparison.OrdinalIgnoreCase);
+            if (containerCmp != 0)
+                return containerCmp;
+
+            return string.Compare(goA.DisplayName, goB.DisplayName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int GetLiquidGroup(XRL.World.GameObject go, LiquidVolume lv)
+        {
+            if (lv.Volume <= 0)
+                return 2;
+            if (go.GetEpistemicStatus() == 0)
+                return 1;
+            return 0;
+        }
+
+        private static string GetPrimaryLiquidSortName(LiquidVolume lv)
+        {
+            var primary = lv.GetPrimaryLiquid();
+            if (primary != null)
+            {
+                return primary.GetName(lv).Strip();
+            }
+            return lv.GetLiquidName().Strip();
+        }
+
+        // ==================== 2. пїЅпїЅпїЅпїЅпїЅ, пїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅ ====================
+
+        private static int CompareArmorAndClothes(XRL.World.GameObject goA, XRL.World.GameObject goB)
+        {
+            string slotA = GetArmorSlot(goA);
+            string slotB = GetArmorSlot(goB);
+            int slotCmp = string.Compare(slotA, slotB, StringComparison.OrdinalIgnoreCase);
+            if (slotCmp != 0)
+                return slotCmp;
+
+            return CompareBaseAndMods(goA, goB);
+        }
+
+        private static string GetArmorSlot(XRL.World.GameObject go)
+        {
+            Armor armor = go.GetPart<Armor>();
+            if (armor != null && !string.IsNullOrEmpty(armor.WornOn))
+                return armor.WornOn;
+
+            Shield shield = go.GetPart<Shield>();
+            if (shield != null && !string.IsNullOrEmpty(shield.WornOn))
+                return shield.WornOn;
+
+            if (!string.IsNullOrEmpty(go.UsesSlots))
+                return go.UsesSlots;
+
+            return "Body";
+        }
+
+        // ==================== 3. пїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ) ====================
+
+        private static int CompareMeleeWeapons(XRL.World.GameObject goA, XRL.World.GameObject goB)
+        {
+            MeleeWeapon mwA = goA.GetPart<MeleeWeapon>();
+            MeleeWeapon mwB = goB.GetPart<MeleeWeapon>();
+            string skillA = mwA?.Skill ?? "Other";
+            string skillB = mwB?.Skill ?? "Other";
+            int skillCmp = string.Compare(skillA, skillB, StringComparison.OrdinalIgnoreCase);
+            if (skillCmp != 0)
+                return skillCmp;
+
+            return CompareBaseAndMods(goA, goB);
+        }
+
+        private static int CompareMissileWeapons(XRL.World.GameObject goA, XRL.World.GameObject goB)
+        {
+            MissileWeapon rwA = goA.GetPart<MissileWeapon>();
+            MissileWeapon rwB = goB.GetPart<MissileWeapon>();
+            string skillA = rwA?.Skill ?? "Other";
+            string skillB = rwB?.Skill ?? "Other";
+            int skillCmp = string.Compare(skillA, skillB, StringComparison.OrdinalIgnoreCase);
+            if (skillCmp != 0)
+                return skillCmp;
+
+            return CompareBaseAndMods(goA, goB);
+        }
+
+        private static int CompareBaseAndMods(XRL.World.GameObject goA, XRL.World.GameObject goB)
+        {
+            string baseA = goA.BaseDisplayNameStripped ?? goA.Blueprint ?? "";
+            string baseB = goB.BaseDisplayNameStripped ?? goB.Blueprint ?? "";
+            int baseCmp = string.Compare(baseA, baseB, StringComparison.OrdinalIgnoreCase);
+            if (baseCmp != 0)
+                return baseCmp;
+
+            string fullA = goA.DisplayNameStripped ?? goA.DisplayName ?? "";
+            string fullB = goB.DisplayNameStripped ?? goB.DisplayName ?? "";
+            return string.Compare(fullA, fullB, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    // ==================== пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ ====================
+
+    [HarmonyPatch(typeof(InventoryAndEquipmentStatusScreen))]
+    public static class InventorySortPatches
+    {
+        private const string PrefKey = "SmartLiquidSort_Mode";
+        private const InventoryAndEquipmentStatusScreen.SortMode SmartMode = (InventoryAndEquipmentStatusScreen.SortMode)2;
+
         [HarmonyPrefix]
         [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.ShowScreen))]
         public static void ShowScreen_Prefix(InventoryAndEquipmentStatusScreen __instance)
@@ -40,7 +213,6 @@ namespace SmartLiquidSort
             }
         }
 
-        // 2. Перехватываем меню опций (Tab) и добавляем третий пункт Smart
         [HarmonyPrefix]
         [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.HandleShowOptions))]
         public static bool HandleShowOptions_Prefix(InventoryAndEquipmentStatusScreen __instance)
@@ -83,7 +255,6 @@ namespace SmartLiquidSort
                 screen.HandleToggleSearchMode();
         }
 
-        // 3. Циклическое переключение: Category -> A-Z -> Smart -> Category + сохранение
         [HarmonyPrefix]
         [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.HandleToggleSortMode))]
         public static bool HandleToggleSortMode_Prefix(InventoryAndEquipmentStatusScreen __instance)
@@ -102,7 +273,6 @@ namespace SmartLiquidSort
             return false;
         }
 
-        // 4. Подменяем режим на Category перед построением списка, чтобы игра собрала категории и веса
         [HarmonyPrefix]
         [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.UpdateViewFromData))]
         public static void UpdateViewFromData_Prefix(InventoryAndEquipmentStatusScreen __instance, out bool __state)
@@ -114,7 +284,6 @@ namespace SmartLiquidSort
             }
         }
 
-        // 5. После построения списка пересортировываем все поддерживаемые категории и обновляем listItems
         [HarmonyPostfix]
         [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.UpdateViewFromData))]
         public static void UpdateViewFromData_Postfix(
@@ -129,16 +298,15 @@ namespace SmartLiquidSort
             __instance.sortMode = SmartMode;
             bool anyListUpdated = false;
 
-            foreach (var kvp in CategoryComparers)
+            foreach (var kvp in ___objectCategories)
             {
                 string categoryName = kvp.Key;
-                Comparison<InventoryLineData> comparer = kvp.Value;
+                List<InventoryLineData> lines = kvp.Value;
 
-                List<InventoryLineData> lines;
-                if (!___objectCategories.TryGetValue(categoryName, out lines) || lines.Count <= 1)
+                if (!SmartItemComparer.HasCustomSort(categoryName) || lines.Count <= 1)
                     continue;
 
-                lines.Sort(comparer);
+                lines.Sort((a, b) => SmartItemComparer.CompareInCategory(categoryName, a?.go, b?.go));
 
                 if (!__instance.isCollapsed(categoryName))
                 {
@@ -169,183 +337,161 @@ namespace SmartLiquidSort
                 __instance.inventoryController.BeforeShow(___listItems);
             }
         }
+    }
 
-        // ==================== 1. ЖИДКОСТИ (Water Containers) ====================
+    // ==================== пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ ====================
 
-        private static int CompareWaterContainers(InventoryLineData a, InventoryLineData b)
+    [HarmonyPatch(typeof(TradeScreen))]
+    public static class TradeSortPatches
+    {
+        private const string TradePrefKey = "SmartLiquidSort_TradeMode";
+        private const TradeScreen.SortMode SmartMode = (TradeScreen.SortMode)2;
+
+        // 1. пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ / пїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+        [HarmonyPrefix]
+        [HarmonyPatch("showScreen")]
+        public static void showScreen_Prefix(TradeScreen __instance)
         {
-            XRL.World.GameObject goA = a?.go;
-            XRL.World.GameObject goB = b?.go;
-
-            if (goA == goB) return 0;
-            if (goA == null) return 1;
-            if (goB == null) return -1;
-
-            LiquidVolume lvA = goA.LiquidVolume;
-            LiquidVolume lvB = goB.LiquidVolume;
-
-            if (lvA == null && lvB == null)
-                return string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase);
-            if (lvA == null) return 1;
-            if (lvB == null) return -1;
-
-            int groupA = GetLiquidGroup(goA, lvA);
-            int groupB = GetLiquidGroup(goB, lvB);
-            if (groupA != groupB)
-                return groupA.CompareTo(groupB);
-
-            if (groupA == 0)
+            int saved = PlayerPrefs.GetInt(TradePrefKey, (int)TradeScreen.SortMode.Category);
+            if (saved >= 0 && saved <= 2)
             {
-                string primaryA = GetPrimaryLiquidSortName(lvA);
-                string primaryB = GetPrimaryLiquidSortName(lvB);
-                int primaryCmp = string.Compare(primaryA, primaryB, StringComparison.OrdinalIgnoreCase);
-                if (primaryCmp != 0)
-                    return primaryCmp;
+                __instance.sortMode = (TradeScreen.SortMode)saved;
+            }
+        }
 
-                bool pureA = lvA.IsPure();
-                bool pureB = lvB.IsPure();
-                if (pureA != pureB)
-                    return pureB.CompareTo(pureA);
+        // 2. пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ: sort: a-z/by class/smart
+        [HarmonyPrefix]
+        [HarmonyPatch(nameof(TradeScreen.sortModeDescription), MethodType.Getter)]
+        public static bool sortModeDescription_Prefix(ref string __result)
+        {
+            var mode = SingletonWindowBase<TradeScreen>.instance.sortMode;
+            __result = "sort: "
+                + Markup.Color((mode == TradeScreen.SortMode.AZ) ? "w" : "y", "a-z") + "/"
+                + Markup.Color((mode == TradeScreen.SortMode.Category) ? "w" : "y", "by class") + "/"
+                + Markup.Color((mode == SmartMode) ? "w" : "y", "smart");
+            return false;
+        }
 
-                if (!pureA && !pureB)
+        // 3. пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ TOGGLE_SORT (Ctrl+Tab) пїЅ пїЅпїЅпїЅпїЅпїЅпїЅ 3 пїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+        [HarmonyPrefix]
+        [HarmonyPatch(nameof(TradeScreen.HandleMenuOption))]
+        public static bool HandleMenuOption_Prefix(TradeScreen __instance, FrameworkDataElement element)
+        {
+            if (element == TradeScreen.TOGGLE_SORT)
+            {
+                if (__instance.sortMode == TradeScreen.SortMode.Category)
+                    __instance.sortMode = TradeScreen.SortMode.AZ;
+                else if (__instance.sortMode == TradeScreen.SortMode.AZ)
+                    __instance.sortMode = SmartMode;
+                else
+                    __instance.sortMode = TradeScreen.SortMode.Category;
+
+                PlayerPrefs.SetInt(TradePrefKey, (int)__instance.sortMode);
+                PlayerPrefs.Save();
+
+                __instance.BeforeShow();
+                return false;
+            }
+            return true;
+        }
+
+        // 4. пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅ Category пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ
+        [HarmonyPrefix]
+        [HarmonyPatch(nameof(TradeScreen.UpdateViewFromData))]
+        public static void UpdateViewFromData_Prefix(TradeScreen __instance, out bool __state)
+        {
+            __state = (__instance.sortMode == SmartMode);
+            if (__state)
+            {
+                __instance.sortMode = TradeScreen.SortMode.Category;
+            }
+        }
+
+        // 5. пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ (j = 0 пїЅпїЅпїЅпїЅпїЅпїЅ/пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ, j = 1 пїЅпїЅпїЅпїЅпїЅ)
+        [HarmonyPostfix]
+        [HarmonyPatch(nameof(TradeScreen.UpdateViewFromData))]
+        public static void UpdateViewFromData_Postfix(TradeScreen __instance, bool __state)
+        {
+            if (!__state)
+                return;
+
+            __instance.sortMode = SmartMode;
+
+            for (int side = 0; side < 2; side++)
+            {
+                var dictionary = __instance.objectCategories[side];
+                var listItems = __instance.listItems[side];
+                bool sideUpdated = false;
+
+                foreach (var kvp in dictionary)
                 {
-                    string fullA = lvA.GetLiquidName().Strip();
-                    string fullB = lvB.GetLiquidName().Strip();
-                    int fullCmp = string.Compare(fullA, fullB, StringComparison.OrdinalIgnoreCase);
-                    if (fullCmp != 0)
-                        return fullCmp;
+                    string categoryName = kvp.Key;
+                    List<TradeEntry> entries = kvp.Value;
+
+                    if (entries.Count <= 1)
+                        continue;
+
+                    // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅпїЅпїЅпїЅпїЅ Smart:
+                    // пїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅ SmartItemComparer, пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ (пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅ)
+                    entries.Sort((a, b) => SmartItemComparer.CompareInCategory(categoryName, a?.GO, b?.GO));
+
+                    if (!__instance.isCollapsed(side, categoryName))
+                    {
+                        int headerIndex = -1;
+                        for (int i = 0; i < listItems.Count; i++)
+                        {
+                            if (listItems[i].type == TradeLineDataType.Category && listItems[i].category == categoryName)
+                            {
+                                headerIndex = i;
+                                break;
+                            }
+                        }
+
+                        if (headerIndex >= 0 && headerIndex + entries.Count < listItems.Count)
+                        {
+                            for (int i = 0; i < entries.Count; i++)
+                            {
+                                TradeLineData lineData = listItems[headerIndex + 1 + i];
+                                TradeEntry entry = entries[i];
+
+                                lineData.set(
+                                    side,
+                                    TradeLineDataType.Item,
+                                    TradeLineDataStyle.Interact,
+                                    entry.GO,
+                                    entry,
+                                    side == 0,
+                                    __instance.howManySelected(entry.GO),
+                                    categoryName,
+                                    false,
+                                    true,
+                                    '\0',
+                                    null
+                                );
+                            }
+                            sideUpdated = true;
+                        }
+                    }
+                }
+
+                if (sideUpdated)
+                {
+                    var scroller = __instance.scrollerControllers[side];
+                    scroller.BeforeShow(listItems);
+                    foreach (var child in scroller.selectionClones)
+                    {
+                        var tradeLine = child.GetComponent<TradeLine>();
+                        if (tradeLine != null)
+                        {
+                            tradeLine.screen = __instance;
+                        }
+                    }
                 }
             }
 
-            int volCmp = lvA.Volume.CompareTo(lvB.Volume);
-            if (volCmp != 0)
-                return volCmp;
-
-            string containerA = goA.BaseDisplayNameStripped ?? goA.Blueprint ?? "";
-            string containerB = goB.BaseDisplayNameStripped ?? goB.Blueprint ?? "";
-            int containerCmp = string.Compare(containerA, containerB, StringComparison.OrdinalIgnoreCase);
-            if (containerCmp != 0)
-                return containerCmp;
-
-            return string.Compare(a.displayName, b.displayName, StringComparison.OrdinalIgnoreCase);
-        }
-
-        private static int GetLiquidGroup(XRL.World.GameObject go, LiquidVolume lv)
-        {
-            if (lv.Volume <= 0)
-                return 2;
-            if (go.GetEpistemicStatus() == 0)
-                return 1;
-            return 0;
-        }
-
-        private static string GetPrimaryLiquidSortName(LiquidVolume lv)
-        {
-            var primary = lv.GetPrimaryLiquid();
-            if (primary != null)
-            {
-                return primary.GetName(lv).Strip();
-            }
-            return lv.GetLiquidName().Strip();
-        }
-
-        // ==================== 2. БРОНЯ, ОДЕЖДА И ЩИТЫ ====================
-
-        private static int CompareArmorAndClothes(InventoryLineData a, InventoryLineData b)
-        {
-            XRL.World.GameObject goA = a?.go;
-            XRL.World.GameObject goB = b?.go;
-
-            if (goA == goB) return 0;
-            if (goA == null) return 1;
-            if (goB == null) return -1;
-
-            // Шаг 1: Слот надевания (Body, Head, Hands, Feet, Back, Arm, Face, Floating Nearby...)
-            string slotA = GetArmorSlot(goA);
-            string slotB = GetArmorSlot(goB);
-            int slotCmp = string.Compare(slotA, slotB, StringComparison.OrdinalIgnoreCase);
-            if (slotCmp != 0)
-                return slotCmp;
-
-            // Шаг 2: Базовый предмет без модов (группирует по материалу и типу: leather boots, steel boots, carbide boots)
-            return CompareBaseAndMods(goA, goB, a.displayName, b.displayName);
-        }
-
-        private static string GetArmorSlot(XRL.World.GameObject go)
-        {
-            Armor armor = go.GetPart<Armor>();
-            if (armor != null && !string.IsNullOrEmpty(armor.WornOn))
-                return armor.WornOn;
-
-            Shield shield = go.GetPart<Shield>();
-            if (shield != null && !string.IsNullOrEmpty(shield.WornOn))
-                return shield.WornOn;
-
-            if (!string.IsNullOrEmpty(go.UsesSlots))
-                return go.UsesSlots;
-
-            return "Body";
-        }
-
-        // ==================== 3. ОРУЖИЕ (Ближний и дальний бой) ====================
-
-        private static int CompareMeleeWeapons(InventoryLineData a, InventoryLineData b)
-        {
-            XRL.World.GameObject goA = a?.go;
-            XRL.World.GameObject goB = b?.go;
-
-            if (goA == goB) return 0;
-            if (goA == null) return 1;
-            if (goB == null) return -1;
-
-            // Шаг 1: Класс оружия по навыку (Axe, Cudgel, LongBlades, ShortBlades)
-            MeleeWeapon mwA = goA.GetPart<MeleeWeapon>();
-            MeleeWeapon mwB = goB.GetPart<MeleeWeapon>();
-            string skillA = mwA?.Skill ?? "Other";
-            string skillB = mwB?.Skill ?? "Other";
-            int skillCmp = string.Compare(skillA, skillB, StringComparison.OrdinalIgnoreCase);
-            if (skillCmp != 0)
-                return skillCmp;
-
-            // Шаг 2: Базовый предмет без модов (материал + тип), затем моды (sharp, painted, engraved...)
-            return CompareBaseAndMods(goA, goB, a.displayName, b.displayName);
-        }
-
-        private static int CompareMissileWeapons(InventoryLineData a, InventoryLineData b)
-        {
-            XRL.World.GameObject goA = a?.go;
-            XRL.World.GameObject goB = b?.go;
-
-            if (goA == goB) return 0;
-            if (goA == null) return 1;
-            if (goB == null) return -1;
-
-            // Шаг 1: Класс стрелкового оружия (Bow, HeavyWeapons, Pistol, Rifle)
-            MissileWeapon rwA = goA.GetPart<MissileWeapon>();
-            MissileWeapon rwB = goB.GetPart<MissileWeapon>();
-            string skillA = rwA?.Skill ?? "Other";
-            string skillB = rwB?.Skill ?? "Other";
-            int skillCmp = string.Compare(skillA, skillB, StringComparison.OrdinalIgnoreCase);
-            if (skillCmp != 0)
-                return skillCmp;
-
-            // Шаг 2: Базовый предмет без модов, затем моды
-            return CompareBaseAndMods(goA, goB, a.displayName, b.displayName);
-        }
-
-        // Общее сравнение: сначала по базовому названию (материал + тип без модов),
-        // затем по полному имени с модами (обычный предмет -> sharp / painted / engraved)
-        private static int CompareBaseAndMods(XRL.World.GameObject goA, XRL.World.GameObject goB, string rawDisplayA, string rawDisplayB)
-        {
-            string baseA = goA.BaseDisplayNameStripped ?? goA.Blueprint ?? "";
-            string baseB = goB.BaseDisplayNameStripped ?? goB.Blueprint ?? "";
-            int baseCmp = string.Compare(baseA, baseB, StringComparison.OrdinalIgnoreCase);
-            if (baseCmp != 0)
-                return baseCmp;
-
-            string fullA = goA.DisplayNameStripped ?? rawDisplayA ?? "";
-            string fullB = goB.DisplayNameStripped ?? rawDisplayB ?? "";
-            return string.Compare(fullA, fullB, StringComparison.OrdinalIgnoreCase);
+            // пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ пїЅпїЅпїЅпїЅпїЅпїЅ
+            TradeScreen.TOGGLE_SORT.Description = TradeScreen.sortModeDescription;
+            __instance.UpdateMenuBars();
         }
     }
 }
