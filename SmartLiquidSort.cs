@@ -23,7 +23,8 @@ namespace SmartLiquidSort
                 { "Clothes", CompareArmorAndClothes },
                 { "Shields", CompareArmorAndClothes },
                 { "Melee Weapons", CompareMeleeWeapons },
-                { "Missile Weapons", CompareMissileWeapons }
+                { "Missile Weapons", CompareMissileWeapons },
+                { "Food", CompareFood }
             };
 
         public static bool HasCustomSort(string categoryName)
@@ -192,6 +193,48 @@ namespace SmartLiquidSort
             string fullB = goB.DisplayNameStripped ?? goB.DisplayName ?? "";
             return string.Compare(fullA, fullB, StringComparison.OrdinalIgnoreCase);
         }
+
+        // ==================== 4. ЕДА И ИНГРЕДИЕНТЫ (Food) ====================
+        private static int CompareFood(XRL.World.GameObject goA, XRL.World.GameObject goB)
+        {
+            PreparedCookingIngredient ingA = goA.GetPart<PreparedCookingIngredient>();
+            PreparedCookingIngredient ingB = goB.GetPart<PreparedCookingIngredient>();
+
+            bool hasDomainA = ingA != null && !string.IsNullOrEmpty(ingA.type);
+            bool hasDomainB = ingB != null && !string.IsNullOrEmpty(ingB.type);
+
+            // Шаг 1: Кулинарные ингредиенты идут выше обычной еды
+            if (hasDomainA != hasDomainB)
+                return hasDomainB.CompareTo(hasDomainA);
+
+            // Шаг 2: Группировка по кулинарному домену/эффекту (PreparedCookingIngredient.type)
+            if (hasDomainA && hasDomainB)
+            {
+                int domainCmp = string.Compare(ingA.type, ingB.type, StringComparison.OrdinalIgnoreCase);
+                if (domainCmp != 0)
+                    return domainCmp;
+            }
+
+            // Шаг 3: Подтип заготовки (0 = jerky, 1 = сырое мясо, 2 = остальное)
+            int subTypeA = GetFoodSubType(goA);
+            int subTypeB = GetFoodSubType(goB);
+            if (subTypeA != subTypeB)
+                return subTypeA.CompareTo(subTypeB);
+
+            // Шаг 4: Базовое имя без цветовых тегов и количества порций
+            return CompareBaseAndMods(goA, goB);
+        }
+
+        private static int GetFoodSubType(XRL.World.GameObject go)
+        {
+            string baseName = go.BaseDisplayNameStripped ?? "";
+            if (baseName.IndexOf("jerky", StringComparison.OrdinalIgnoreCase) >= 0)
+                return 0;
+            if (baseName.StartsWith("raw ", StringComparison.OrdinalIgnoreCase) || go.HasPart<PreservableItem>())
+                return 1;
+            return 2;
+        }
+
     }
 
     // ==================== ����� ��� ������ ��������� ====================
