@@ -537,4 +537,193 @@ namespace SmartLiquidSort
             __instance.UpdateMenuBars();
         }
     }
+
+    // ==================== ПАТЧИ ДЛЯ ОКНА ВЫБОРА ПРЕДМЕТОВ И СУНДУКОВ ====================
+
+    [HarmonyPatch(typeof(PickGameObjectScreen))]
+    public static class PickGameObjectSortPatches
+    {
+        private const string PickLootPrefKey = "SmartLiquidSort_PickLootMode";
+        private const string PickEquipPrefKey = "SmartLiquidSort_PickEquipMode";
+        private const PickGameObjectScreen.SortMode SmartMode = (PickGameObjectScreen.SortMode)2;
+
+        private static string GetPrefKey(PickItem.PickItemDialogStyle style)
+        {
+            return (style == PickItem.PickItemDialogStyle.GetItemDialog) ? PickLootPrefKey : PickEquipPrefKey;
+        }
+
+        // 1. Восстанавливаем сохраненный режим при открытии окна
+        [HarmonyPrefix]
+        [HarmonyPatch("showScreen")]
+        public static void showScreen_Prefix(PickGameObjectScreen __instance, PickItem.PickItemDialogStyle Style)
+        {
+            int saved = PlayerPrefs.GetInt(GetPrefKey(Style), (int)PickGameObjectScreen.SortMode.Category);
+            if (saved >= 0 && saved <= 2)
+            {
+                __instance.sortMode = (PickGameObjectScreen.SortMode)saved;
+            }
+        }
+
+        // 2. Обновляем подпись кнопки сортировки в нижней панели: sort: a-z/by class/smart (или list/by class/smart)
+        [HarmonyPrefix]
+        [HarmonyPatch(nameof(PickGameObjectScreen.sortModeDescription), MethodType.Getter)]
+        public static bool sortModeDescription_Prefix(ref string __result)
+        {
+            var mode = SingletonWindowBase<PickGameObjectScreen>.instance.sortMode;
+            __result = "sort: "
+                + Markup.Color((mode == PickGameObjectScreen.SortMode.AZ) ? "w" : "y", PickGameObjectScreen.PreserveOrder ? "list" : "a-z") + "/"
+                + Markup.Color((mode == PickGameObjectScreen.SortMode.Category) ? "w" : "y", "by class") + "/"
+                + Markup.Color((mode == SmartMode) ? "w" : "y", "smart");
+            return false;
+        }
+
+        // 3. Перехватываем кнопку TOGGLE_SORT (Num 7 / Page Left) и крутим 3 режима с сохранением
+        [HarmonyPrefix]
+        [HarmonyPatch(nameof(PickGameObjectScreen.HandleMenuOption))]
+        public static bool HandleMenuOption_Prefix(PickGameObjectScreen __instance, FrameworkDataElement element)
+        {
+            if (element == PickGameObjectScreen.TOGGLE_SORT)
+            {
+                if (__instance.sortMode == PickGameObjectScreen.SortMode.Category)
+                    __instance.sortMode = PickGameObjectScreen.SortMode.AZ;
+                else if (__instance.sortMode == PickGameObjectScreen.SortMode.AZ)
+                    __instance.sortMode = SmartMode;
+                else
+                    __instance.sortMode = PickGameObjectScreen.SortMode.Category;
+
+                PlayerPrefs.SetInt(GetPrefKey(__instance.style), (int)__instance.sortMode);
+                PlayerPrefs.Save();
+
+                __instance.BeforeShow(false);
+                return false;
+            }
+            return true;
+        }
+
+        // 4. Формируем список в режиме Smart: группировка по категориям + SmartItemComparer + корректные горячие клавиши
+        [HarmonyPrefix]
+        [HarmonyPatch(nameof(PickGameObjectScreen.UpdateViewFromData))]
+        public static bool UpdateViewFromData_Prefix(
+            PickGameObjectScreen __instance,
+            bool Reentry,
+            List<UnityEngine.KeyCode> ___hotkeySpread)
+        {
+            if (__instance.sortMode != SmartMode)
+                return true;
+
+            int selectedPosition = __instance.itemScrollerController.selectedPosition;
+            if (__instance.listItems == null)
+            {
+                __instance.listItems = new List<PickGameObjectLineData>();
+            }
+            __instance.listItems.ForEach(delegate(PickGameObjectLineData i)
+            {
+                i.free();
+            });
+            __instance.listItems.Clear();
+            __instance.nameCache.Clear();
+            __instance.categoryCache.Clear();
+            __instance.usedCategories.Clear();
+
+            foreach (KeyValuePair<string, List<XRL.World.GameObject>> kvp in __instance.objectCategories)
+            {
+                kvp.Value.Clear();
+            }
+
+            foreach (XRL.World.GameObject go in __instance.rawGameObjects)
+            {
+                string inventoryCategory = go.GetInventoryCategory(false);
+                if (!__instance.categoryCache.ContainsKey(go))
+                {
+                    __instance.categoryCache.Add(go, inventoryCategory);
+                }
+                if (!__instance.objectCategories.ContainsKey(inventoryCategory))
+                {
+                    __instance.objectCategories.Add(inventoryCategory, new List<XRL.World.GameObject>());
+                }
+                __instance.objectCategories[inventoryCategory].Add(go);
+                if (!__instance.usedCategories.Contains(inventoryCategory))
+                {
+                    __instance.usedCategories.Add(inventoryCategory);
+                }
+            }
+
+            if (!PickGameObjectScreen.PreserveOrder)
+            {
+                __instance.usedCategories.Sort();
+            }
+
+            int num = 0;
+            foreach (string categoryName in __instance.usedCategories)
+            {
+                char catHotkey = (___hotkeySpread.Count <= num) ? '\0' : Keyboard.ConvertKeycodeToLowercaseChar(___hotkeySpread[num]);
+                string catHotkeyDesc = (catHotkey == '\0') ? "" : catHotkey.ToString();
+
+                __instance.listItems.Add(PooledFrameworkDataElement<PickGameObjectLineData>.next().set(
+                    PickGameObjectLineDataType.Category,
+                    PickGameObjectLineDataStyle.Interact,
+                    null,
+                    categoryName,
+                    __instance.isCollapsed(categoryName),
+                    false,
+                    catHotkey,
+                    catHotkeyDesc
+                ));
+                num++;
+
+                if (!__instance.isCollapsed(categoryName))
+                {
+                    List<XRL.World.GameObject> itemsInCategory = __instance.objectCategories[categoryName];
+                    if (itemsInCategory.Count > 1)
+                    {
+                        itemsInCategory.Sort((a, b) => SmartItemComparer.CompareInCategory(categoryName, a, b));
+                    }
+
+                    foreach (XRL.World.GameObject go in itemsInCategory)
+                    {
+                        char itemHotkey = (___hotkeySpread.Count <= num) ? '\0' : Keyboard.ConvertKeycodeToLowercaseChar(___hotkeySpread[num]);
+                        string itemHotkeyDesc = (itemHotkey == '\0') ? "" : itemHotkey.ToString();
+
+                        __instance.listItems.Add(PooledFrameworkDataElement<PickGameObjectLineData>.next().set(
+                            PickGameObjectLineDataType.Item,
+                            PickGameObjectLineDataStyle.Interact,
+                            go,
+                            categoryName,
+                            false,
+                            true,
+                            itemHotkey,
+                            itemHotkeyDesc
+                        ));
+                        num++;
+                    }
+                }
+            }
+
+            __instance.itemScrollerController.BeforeShow(__instance.listItems);
+
+            if (Reentry)
+            {
+                int pos = Math.Max(0, Math.Min(selectedPosition, __instance.listItems.Count - 1));
+                __instance.itemScrollerController.selectedPosition = pos;
+                __instance.itemScrollerController.scrollContext.SelectIndex(pos);
+                __instance.itemScrollerController.ScrollSelectedIntoView();
+            }
+            else if (__instance.listItems.Count > 0)
+            {
+                int firstItemIndex = __instance.listItems.FindIndex((PickGameObjectLineData i) => i.go != null);
+                firstItemIndex = Math.Max(0, Math.Min(firstItemIndex, __instance.listItems.Count - 1));
+                __instance.itemScrollerController.selectedPosition = firstItemIndex;
+                __instance.itemScrollerController.scrollContext.SelectIndex(firstItemIndex);
+                __instance.itemScrollerController.ScrollSelectedIntoView();
+            }
+
+            foreach (FrameworkUnityScrollChild child in __instance.itemScrollerController.selectionClones)
+            {
+                child.GetComponent<PickGameObjectLine>().screen = __instance;
+            }
+
+            return false;
+        }
+    }
+
 }
