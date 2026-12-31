@@ -48,6 +48,180 @@ namespace SmartLiquidSort
             return string.Compare(goA.DisplayName, goB.DisplayName, StringComparison.Ordinal);
         }
 
+        private struct ItemSortKey
+        {
+            public int Group;
+            public string PrimaryStr;
+            public int SubFlag;
+            public string SecondaryStr;
+            public int Volume;
+            public string BaseName;
+            public string FullName;
+        }
+
+        private static ItemSortKey BuildSortKey(string categoryName, XRL.World.GameObject go)
+        {
+            var key = new ItemSortKey
+            {
+                BaseName = go.BaseDisplayNameStripped ?? go.Blueprint ?? "",
+                FullName = go.DisplayNameStripped ?? go.DisplayName ?? ""
+            };
+
+            if (string.Equals(categoryName, "Water Containers", StringComparison.OrdinalIgnoreCase))
+            {
+                LiquidVolume lv = go.LiquidVolume;
+                if (lv == null)
+                {
+                    key.Group = 3;
+                    key.PrimaryStr = go.DisplayName ?? "";
+                    return key;
+                }
+
+                key.Group = GetLiquidGroup(go, lv);
+                key.Volume = lv.Volume;
+                if (key.Group == 0)
+                {
+                    key.PrimaryStr = GetPrimaryLiquidSortName(lv);
+                    bool pure = lv.IsPure();
+                    key.SubFlag = pure ? 0 : 1;
+                    if (!pure)
+                    {
+                        key.SecondaryStr = lv.GetLiquidName().Strip();
+                    }
+                }
+                return key;
+            }
+
+            if (string.Equals(categoryName, "Armor", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(categoryName, "Clothes", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(categoryName, "Shields", StringComparison.OrdinalIgnoreCase))
+            {
+                key.PrimaryStr = GetArmorSlot(go);
+                return key;
+            }
+
+            if (string.Equals(categoryName, "Melee Weapons", StringComparison.OrdinalIgnoreCase))
+            {
+                MeleeWeapon mw = go.GetPart<MeleeWeapon>();
+                key.PrimaryStr = mw?.Skill ?? "Other";
+                return key;
+            }
+
+            if (string.Equals(categoryName, "Missile Weapons", StringComparison.OrdinalIgnoreCase))
+            {
+                MissileWeapon rw = go.GetPart<MissileWeapon>();
+                key.PrimaryStr = rw?.Skill ?? "Other";
+                return key;
+            }
+
+            if (string.Equals(categoryName, "Food", StringComparison.OrdinalIgnoreCase))
+            {
+                PreparedCookingIngredient ing = go.GetPart<PreparedCookingIngredient>();
+                bool hasDomain = ing != null && !string.IsNullOrEmpty(ing.type);
+                key.Group = hasDomain ? 0 : 1;
+                key.PrimaryStr = hasDomain ? ing.type : "";
+                key.SubFlag = GetFoodSubType(go);
+                return key;
+            }
+
+            key.PrimaryStr = go.DisplayName ?? "";
+            return key;
+        }
+
+        private static int CompareKeys(string categoryName, in ItemSortKey a, in ItemSortKey b)
+        {
+            if (string.Equals(categoryName, "Water Containers", StringComparison.OrdinalIgnoreCase))
+            {
+                if (a.Group != b.Group) return a.Group.CompareTo(b.Group);
+                if (a.Group == 3) return string.Compare(a.PrimaryStr, b.PrimaryStr, StringComparison.OrdinalIgnoreCase);
+
+                if (a.Group == 0)
+                {
+                    int primaryCmp = string.Compare(a.PrimaryStr, b.PrimaryStr, StringComparison.OrdinalIgnoreCase);
+                    if (primaryCmp != 0) return primaryCmp;
+
+                    if (a.SubFlag != b.SubFlag) return a.SubFlag.CompareTo(b.SubFlag);
+
+                    if (a.SubFlag == 1)
+                    {
+                        int fullCmp = string.Compare(a.SecondaryStr, b.SecondaryStr, StringComparison.OrdinalIgnoreCase);
+                        if (fullCmp != 0) return fullCmp;
+                    }
+                }
+
+                int volCmp = a.Volume.CompareTo(b.Volume);
+                if (volCmp != 0) return volCmp;
+
+                int containerCmp = string.Compare(a.BaseName, b.BaseName, StringComparison.OrdinalIgnoreCase);
+                if (containerCmp != 0) return containerCmp;
+
+                return string.Compare(a.FullName, b.FullName, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (string.Equals(categoryName, "Armor", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(categoryName, "Clothes", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(categoryName, "Shields", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(categoryName, "Melee Weapons", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(categoryName, "Missile Weapons", StringComparison.OrdinalIgnoreCase))
+            {
+                int primaryCmp = string.Compare(a.PrimaryStr, b.PrimaryStr, StringComparison.OrdinalIgnoreCase);
+                if (primaryCmp != 0) return primaryCmp;
+
+                int baseCmp = string.Compare(a.BaseName, b.BaseName, StringComparison.OrdinalIgnoreCase);
+                if (baseCmp != 0) return baseCmp;
+
+                return string.Compare(a.FullName, b.FullName, StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (string.Equals(categoryName, "Food", StringComparison.OrdinalIgnoreCase))
+            {
+                if (a.Group != b.Group) return a.Group.CompareTo(b.Group);
+                if (a.Group == 0)
+                {
+                    int domainCmp = string.Compare(a.PrimaryStr, b.PrimaryStr, StringComparison.OrdinalIgnoreCase);
+                    if (domainCmp != 0) return domainCmp;
+                }
+                if (a.SubFlag != b.SubFlag) return a.SubFlag.CompareTo(b.SubFlag);
+
+                int baseCmp = string.Compare(a.BaseName, b.BaseName, StringComparison.OrdinalIgnoreCase);
+                if (baseCmp != 0) return baseCmp;
+
+                return string.Compare(a.FullName, b.FullName, StringComparison.OrdinalIgnoreCase);
+            }
+
+            return string.Compare(a.PrimaryStr, b.PrimaryStr, StringComparison.Ordinal);
+        }
+
+        public static void SortByCategory<T>(string categoryName, List<T> items, Func<T, XRL.World.GameObject> selector)
+        {
+            if (items == null || items.Count <= 1) return;
+
+            int count = items.Count;
+            var keyed = new KeyValuePair<T, ItemSortKey>[count];
+            for (int i = 0; i < count; i++)
+            {
+                T item = items[i];
+                XRL.World.GameObject go = selector(item);
+                ItemSortKey key = (go != null) ? BuildSortKey(categoryName, go) : default;
+                keyed[i] = new KeyValuePair<T, ItemSortKey>(item, key);
+            }
+
+            Array.Sort(keyed, (pairA, pairB) =>
+            {
+                XRL.World.GameObject goA = selector(pairA.Key);
+                XRL.World.GameObject goB = selector(pairB.Key);
+                if (goA == goB) return 0;
+                if (goA == null) return 1;
+                if (goB == null) return -1;
+                return CompareKeys(categoryName, pairA.Value, pairB.Value);
+            });
+
+            for (int i = 0; i < count; i++)
+            {
+                items[i] = keyed[i].Key;
+            }
+        }
+
         // ==================== 1. �������� (Water Containers) ====================
 
         private static int CompareWaterContainers(XRL.World.GameObject goA, XRL.World.GameObject goB)
@@ -316,70 +490,68 @@ namespace SmartLiquidSort
             return false;
         }
 
-        [HarmonyPrefix]
-        [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.UpdateViewFromData))]
-        public static void UpdateViewFromData_Prefix(InventoryAndEquipmentStatusScreen __instance, out bool __state)
-        {
-            __state = (__instance.sortMode == SmartMode);
-            if (__state)
-            {
-                __instance.sortMode = InventoryAndEquipmentStatusScreen.SortMode.Category;
-            }
-        }
-
         [HarmonyPostfix]
         [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.UpdateViewFromData))]
         public static void UpdateViewFromData_Postfix(
             InventoryAndEquipmentStatusScreen __instance,
-            bool __state,
+            List<string> ___usedCategories,
             Dictionary<string, List<InventoryLineData>> ___objectCategories,
-            List<InventoryLineData> ___listItems)
+            Dictionary<string, int> ___categoryWeight,
+            Dictionary<string, int> ___categoryAmount,
+            List<InventoryLineData> ___listItems,
+            HotkeySpread ___inventorySpread)
         {
-            if (!__state)
+            if (__instance.sortMode != SmartMode)
                 return;
 
-            __instance.sortMode = SmartMode;
-            bool anyListUpdated = false;
+            ___listItems.Clear();
 
-            foreach (var kvp in ___objectCategories)
+            for (int c = 0; c < ___usedCategories.Count; c++)
             {
-                string categoryName = kvp.Key;
-                List<InventoryLineData> lines = kvp.Value;
+                string categoryName = ___usedCategories[c];
+                List<InventoryLineData> lines = ___objectCategories[categoryName];
 
-                if (!SmartItemComparer.HasCustomSort(categoryName) || lines.Count <= 1)
-                    continue;
+                int weight = ___categoryWeight.ContainsKey(categoryName) ? ___categoryWeight[categoryName] : 0;
+                int amount = ___categoryAmount.ContainsKey(categoryName) ? ___categoryAmount[categoryName] : 0;
+                bool expanded = !__instance.isCollapsed(categoryName);
 
-                lines.Sort((a, b) => SmartItemComparer.CompareInCategory(categoryName, a?.go, b?.go));
+                ___listItems.Add(PooledFrameworkDataElement<InventoryLineData>.next().set(
+                    true,
+                    categoryName,
+                    expanded,
+                    amount,
+                    weight,
+                    0,
+                    null,
+                    ___inventorySpread,
+                    __instance
+                ));
 
-                if (!__instance.isCollapsed(categoryName))
+                if (expanded)
                 {
-                    int headerIndex = -1;
-                    for (int i = 0; i < ___listItems.Count; i++)
+                    if (lines.Count > 1)
                     {
-                        if (___listItems[i].category && ___listItems[i].categoryName == categoryName)
+                        if (SmartItemComparer.HasCustomSort(categoryName))
                         {
-                            headerIndex = i;
-                            break;
+                            SmartItemComparer.SortByCategory(categoryName, lines, l => l?.go);
+                        }
+                        else
+                        {
+                            lines.Sort((a, b) => string.Compare(a.displayName, b.displayName, StringComparison.Ordinal));
                         }
                     }
 
-                    if (headerIndex >= 0 && headerIndex + lines.Count < ___listItems.Count)
+                    for (int i = 0; i < lines.Count; i++)
                     {
-                        for (int i = 0; i < lines.Count; i++)
-                        {
-                            lines[i].categoryOffset = i + 1;
-                            ___listItems[headerIndex + 1 + i] = lines[i];
-                        }
-                        anyListUpdated = true;
+                        lines[i].categoryOffset = i + 1;
+                        ___listItems.Add(lines[i]);
                     }
                 }
             }
 
-            if (anyListUpdated)
-            {
-                __instance.inventoryController.BeforeShow(___listItems);
-            }
+            __instance.inventoryController.BeforeShow(___listItems);
         }
+
     }
 
     // ==================== ����� ��� ���� �������� � �������� ====================
