@@ -9,10 +9,10 @@ using XRL.UI.Framework;
 using XRL.World;
 using XRL.World.Parts;
 
-
 namespace SmartLiquidSort
 {
-    // ����� ���������� ��� GameObject, ������������ � � ���������, � � ��������/��������
+    // Единый компаратор и кэширующий сортировщик для GameObject.
+    // Используется во всех трёх экранах: инвентаре, торговле/обмене и сундуках/выборе экипировки.
     public static class SmartItemComparer
     {
         private static readonly Dictionary<string, Comparison<XRL.World.GameObject>> CategoryComparers =
@@ -38,15 +38,23 @@ namespace SmartLiquidSort
             if (goA == null) return 1;
             if (goB == null) return -1;
 
-            Comparison<XRL.World.GameObject> comparer;
-            if (!string.IsNullOrEmpty(categoryName) && CategoryComparers.TryGetValue(categoryName, out comparer))
+            if (!string.IsNullOrEmpty(categoryName) && CategoryComparers.TryGetValue(categoryName, out var comparer))
             {
                 return comparer(goA, goB);
             }
 
-            // ��� ���� ��������� ��������� � ����������� ���������� �� ������������� �����
+            // Для всех остальных категорий в режиме Smart сохраняем предсказуемый алфавитный порядок
+            // (в ванильной игре в окнах сундуков и торговли сортировка внутри категорий отсутствует или сломана).
             return string.Compare(goA.DisplayName, goB.DisplayName, StringComparison.Ordinal);
         }
+
+        // ==================== ОПТИМИЗАЦИЯ СОРТИРОВКИ (ПРЕДВЫЧИСЛЕНИЕ КЛЮЧЕЙ) ====================
+        // Проблема: стандартный List.Sort выполняет O(N log N) сравнений. В Caves of Qud получение
+        // DisplayNameStripped, BaseDisplayNameStripped, очистка цветовых тегов (.Strip()) и поиск компонентов
+        // (GetPart<T>) выполняют парсинг строк и выделяют память при каждом вызове. На инвентаре из 200-300+
+        // предметов это создаёт тысячи лишних аллокаций и ощутимый микрофриз при обновлении экрана.
+        // Решение: перед сортировкой за один линейный проход O(N) собираем лёгкую структуру ItemSortKey
+        // для каждого предмета, а Array.Sort сравнивает уже готовые примитивы и очищенные строки.
 
         private struct ItemSortKey
         {
@@ -222,7 +230,7 @@ namespace SmartLiquidSort
             }
         }
 
-        // ==================== 1. �������� (Water Containers) ====================
+        // ==================== 1. ЕМКОСТИ ДЛЯ ЖИДКОСТЕЙ (Water Containers) ====================
 
         private static int CompareWaterContainers(XRL.World.GameObject goA, XRL.World.GameObject goB)
         {
@@ -234,13 +242,13 @@ namespace SmartLiquidSort
             if (lvA == null) return 1;
             if (lvB == null) return -1;
 
-            // ��� 1: ������ ������� (0 = ����������, 1 = ������������, 2 = ������)
+            // Шаг 1: Статус емкости (0 = опознанная с жидкостью, 1 = неопознанная с жидкостью, 2 = пустая)
             int groupA = GetLiquidGroup(goA, lvA);
             int groupB = GetLiquidGroup(goB, lvB);
             if (groupA != groupB)
                 return groupA.CompareTo(groupB);
 
-            // ��� 2: ��� �������� ��� ���������� ��������
+            // Шаг 2: Для опознанных жидкостей группируем по основной жидкости, чистые ставим выше смесей
             if (groupA == 0)
             {
                 string primaryA = GetPrimaryLiquidSortName(lvA);
@@ -264,12 +272,12 @@ namespace SmartLiquidSort
                 }
             }
 
-            // ��� 3: ����� �������� �� ����������� (1 -> 32 -> 64)
+            // Шаг 3: Объем жидкости по возрастанию (неполные емкости сверху, полные снизу)
             int volCmp = lvA.Volume.CompareTo(lvB.Volume);
             if (volCmp != 0)
                 return volCmp;
 
-            // ��� 4: ��� ���������� �� ��������
+            // Шаг 4: Тип контейнера и полное имя по алфавиту
             string containerA = goA.BaseDisplayNameStripped ?? goA.Blueprint ?? "";
             string containerB = goB.BaseDisplayNameStripped ?? goB.Blueprint ?? "";
             int containerCmp = string.Compare(containerA, containerB, StringComparison.OrdinalIgnoreCase);
@@ -283,6 +291,7 @@ namespace SmartLiquidSort
         {
             if (lv.Volume <= 0)
                 return 2;
+            // GetEpistemicStatus() == 0 означает неопознанный объект/жидкость
             if (go.GetEpistemicStatus() == 0)
                 return 1;
             return 0;
@@ -298,7 +307,7 @@ namespace SmartLiquidSort
             return lv.GetLiquidName().Strip();
         }
 
-        // ==================== 2. �����, ������ � ���� ====================
+        // ==================== 2. БРОНЯ, ОДЕЖДА И ЩИТЫ ====================
 
         private static int CompareArmorAndClothes(XRL.World.GameObject goA, XRL.World.GameObject goB)
         {
@@ -327,7 +336,7 @@ namespace SmartLiquidSort
             return "Body";
         }
 
-        // ==================== 3. ������ (������� � ������� ���) ====================
+        // ==================== 3. ОРУЖИЕ (БЛИЖНИЙ И ДАЛЬНИЙ БОЙ) ====================
 
         private static int CompareMeleeWeapons(XRL.World.GameObject goA, XRL.World.GameObject goB)
         {
@@ -357,6 +366,8 @@ namespace SmartLiquidSort
 
         private static int CompareBaseAndMods(XRL.World.GameObject goA, XRL.World.GameObject goB)
         {
+            // BaseDisplayNameStripped не включает модификаторы (painted, engraved, sharp и т.д.),
+            // поэтому базовый предмет гарантированно идёт перед его модифицированными версиями.
             string baseA = goA.BaseDisplayNameStripped ?? goA.Blueprint ?? "";
             string baseB = goB.BaseDisplayNameStripped ?? goB.Blueprint ?? "";
             int baseCmp = string.Compare(baseA, baseB, StringComparison.OrdinalIgnoreCase);
@@ -369,6 +380,7 @@ namespace SmartLiquidSort
         }
 
         // ==================== 4. ЕДА И ИНГРЕДИЕНТЫ (Food) ====================
+
         private static int CompareFood(XRL.World.GameObject goA, XRL.World.GameObject goB)
         {
             PreparedCookingIngredient ingA = goA.GetPart<PreparedCookingIngredient>();
@@ -377,7 +389,7 @@ namespace SmartLiquidSort
             bool hasDomainA = ingA != null && !string.IsNullOrEmpty(ingA.type);
             bool hasDomainB = ingB != null && !string.IsNullOrEmpty(ingB.type);
 
-            // Шаг 1: Кулинарные ингредиенты идут выше обычной еды
+            // Шаг 1: Кулинарные ингредиенты идут выше обычной еды без эффектов
             if (hasDomainA != hasDomainB)
                 return hasDomainB.CompareTo(hasDomainA);
 
@@ -408,15 +420,15 @@ namespace SmartLiquidSort
                 return 1;
             return 2;
         }
-
     }
 
-    // ==================== ����� ��� ������ ��������� ====================
+    // ==================== ПАТЧИ ДЛЯ ЭКРАНА ИНВЕНТАРЯ ====================
 
     [HarmonyPatch(typeof(InventoryAndEquipmentStatusScreen))]
     public static class InventorySortPatches
     {
         private const string PrefKey = "SmartLiquidSort_Mode";
+        // В ванильной игре SortMode имеет значения 0 (AZ) и 1 (Category). Значение 2 используется как наш третий режим Smart.
         private const InventoryAndEquipmentStatusScreen.SortMode SmartMode = (InventoryAndEquipmentStatusScreen.SortMode)2;
 
         [HarmonyPrefix]
@@ -490,6 +502,12 @@ namespace SmartLiquidSort
             return false;
         }
 
+        // Важная особенность архитектуры InventoryAndEquipmentStatusScreen.UpdateViewFromData:
+        // Распределение предметов по категориям (objectCategories, usedCategories, categoryWeight, categoryAmount)
+        // в коде игры выполняется ВСЕГДА до проверки sortMode. Когда sortMode == SmartMode (2), игра пропускает
+        // ветки Category и AZ, оставляет listItems пустым и вызывает inventoryController.BeforeShow на пустом списке (0 мс).
+        // Благодаря этому нам НЕ нужно подменять sortMode в Prefix: мы избегаем двойной сортировки и двойной
+        // дорогостоящей перерисовки UI-строк (BeforeShow) при закрытии окон действий по Esc/Пробелу.
         [HarmonyPostfix]
         [HarmonyPatch(nameof(InventoryAndEquipmentStatusScreen.UpdateViewFromData))]
         public static void UpdateViewFromData_Postfix(
@@ -551,10 +569,9 @@ namespace SmartLiquidSort
 
             __instance.inventoryController.BeforeShow(___listItems);
         }
-
     }
 
-    // ==================== ����� ��� ���� �������� � �������� ====================
+    // ==================== ПАТЧИ ДЛЯ ОКНА ТОРГОВЛИ И ОБМЕНА ====================
 
     [HarmonyPatch(typeof(TradeScreen))]
     public static class TradeSortPatches
@@ -562,7 +579,7 @@ namespace SmartLiquidSort
         private const string TradePrefKey = "SmartLiquidSort_TradeMode";
         private const TradeScreen.SortMode SmartMode = (TradeScreen.SortMode)2;
 
-        // 1. ��������������� ����������� ����� ��� �������� ���� �������� / �������
+        // 1. Восстанавливаем сохраненный режим при открытии окна торговли / сундука
         [HarmonyPrefix]
         [HarmonyPatch("showScreen")]
         public static void showScreen_Prefix(TradeScreen __instance)
@@ -574,7 +591,7 @@ namespace SmartLiquidSort
             }
         }
 
-        // 2. ��������� ������� ������ ���������� � ������ ������: sort: a-z/by class/smart
+        // 2. Обновляем подпись кнопки сортировки в нижней панели: sort: a-z/by class/smart
         [HarmonyPrefix]
         [HarmonyPatch(nameof(TradeScreen.sortModeDescription), MethodType.Getter)]
         public static bool sortModeDescription_Prefix(ref string __result)
@@ -587,7 +604,7 @@ namespace SmartLiquidSort
             return false;
         }
 
-        // 3. ������������� ������� TOGGLE_SORT (Ctrl+Tab) � ������ 3 ������ � �����������
+        // 3. Перехватываем кнопку TOGGLE_SORT (Ctrl+Tab) и крутим 3 режима с сохранением
         [HarmonyPrefix]
         [HarmonyPatch(nameof(TradeScreen.HandleMenuOption))]
         public static bool HandleMenuOption_Prefix(TradeScreen __instance, FrameworkDataElement element)
@@ -610,7 +627,9 @@ namespace SmartLiquidSort
             return true;
         }
 
-        // 4. ��������� ����� �� Category ����� ����������� ����� �������
+        // 4. В отличие от инвентаря, в TradeScreen группировка по objectCategories в оригинальном коде
+        // выполняется ТОЛЬКО при sortMode == Category. Поэтому здесь временно подменяем режим на Category,
+        // чтобы игра собрала словари категорий для обеих сторон, а затем пересортировываем их в Postfix.
         [HarmonyPrefix]
         [HarmonyPatch(nameof(TradeScreen.UpdateViewFromData))]
         public static void UpdateViewFromData_Prefix(TradeScreen __instance, out bool __state)
@@ -622,7 +641,7 @@ namespace SmartLiquidSort
             }
         }
 
-        // 5. ����� ���������� ����������������� �������� � ����� ������� (j = 0 ������/��������, j = 1 �����)
+        // 5. Пересортировываем содержимое категорий для обеих сторон (side = 0 торговец/контейнер, side = 1 игрок)
         [HarmonyPostfix]
         [HarmonyPatch(nameof(TradeScreen.UpdateViewFromData))]
         public static void UpdateViewFromData_Postfix(TradeScreen __instance, bool __state)
@@ -646,9 +665,9 @@ namespace SmartLiquidSort
                     if (entries.Count <= 1)
                         continue;
 
-                    // ��������� ��� ��������� � ������ Smart:
-                    // ���� ������� ��������� � �� SmartItemComparer, ��������� � �� �������� (������ ���������� ����)
-                    entries.Sort((a, b) => SmartItemComparer.CompareInCategory(categoryName, a?.GO, b?.GO));
+                    // Используем предвычисление ключей SortByCategory для всех категорий:
+                    // для кастомных категорий применяются умные правила, для остальных - алфавитный порядок.
+                    SmartItemComparer.SortByCategory(categoryName, entries, e => e?.GO);
 
                     if (!__instance.isCollapsed(side, categoryName))
                     {
@@ -693,6 +712,8 @@ namespace SmartLiquidSort
                 {
                     var scroller = __instance.scrollerControllers[side];
                     scroller.BeforeShow(listItems);
+                    // Обязательно восстанавливаем ссылку screen на клонированных строках,
+                    // иначе клики и хоткеи по перестроенным строкам могут потерять контекст окна.
                     foreach (var child in scroller.selectionClones)
                     {
                         var tradeLine = child.GetComponent<TradeLine>();
@@ -704,7 +725,7 @@ namespace SmartLiquidSort
                 }
             }
 
-            // ��������� ����� ������ ���������� �� ������ ������
+            // Обновляем текст кнопки сортировки в нижней панели
             TradeScreen.TOGGLE_SORT.Description = TradeScreen.sortModeDescription;
             __instance.UpdateMenuBars();
         }
@@ -719,6 +740,8 @@ namespace SmartLiquidSort
         private const string PickEquipPrefKey = "SmartLiquidSort_PickEquipMode";
         private const PickGameObjectScreen.SortMode SmartMode = (PickGameObjectScreen.SortMode)2;
 
+        // Разделяем сохранение режима для лута/сундуков и для выбора экипировки в слот,
+        // так как в окне выбора экипировки важен порядок приоритетных категорий (PreserveOrder).
         private static string GetPrefKey(PickItem.PickItemDialogStyle style)
         {
             return (style == PickItem.PickItemDialogStyle.GetItemDialog) ? PickLootPrefKey : PickEquipPrefKey;
@@ -772,7 +795,10 @@ namespace SmartLiquidSort
             return true;
         }
 
-        // 4. Формируем список в режиме Smart: группировка по категориям + SmartItemComparer + корректные горячие клавиши
+        // 4. Формируем список в режиме Smart за один проход (return false):
+        // В PickGameObjectScreen горячие клавиши (a, b, c...) назначаются последовательно в момент
+        // формирования listItems. Если пересортировать список в Postfix после оригинала, горячие клавиши
+        // перепутаются и перестанут соответствовать порядку строк на экране. Поэтому строим список целиком здесь.
         [HarmonyPrefix]
         [HarmonyPatch(nameof(PickGameObjectScreen.UpdateViewFromData))]
         public static bool UpdateViewFromData_Prefix(
@@ -820,6 +846,8 @@ namespace SmartLiquidSort
                 }
             }
 
+            // При PreserveOrder == true (выбор экипировки в слот) сохраняем исходный порядок категорий,
+            // заданный игрой под текущий слот тела.
             if (!PickGameObjectScreen.PreserveOrder)
             {
                 __instance.usedCategories.Sort();
@@ -848,7 +876,7 @@ namespace SmartLiquidSort
                     List<XRL.World.GameObject> itemsInCategory = __instance.objectCategories[categoryName];
                     if (itemsInCategory.Count > 1)
                     {
-                        itemsInCategory.Sort((a, b) => SmartItemComparer.CompareInCategory(categoryName, a, b));
+                        SmartItemComparer.SortByCategory(categoryName, itemsInCategory, go => go);
                     }
 
                     foreach (XRL.World.GameObject go in itemsInCategory)
@@ -897,5 +925,4 @@ namespace SmartLiquidSort
             return false;
         }
     }
-
 }
